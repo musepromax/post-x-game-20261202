@@ -36,7 +36,7 @@ const state = {
   score: 0, caught: 0, missed: 0,
   lives: 3, timeLeft: 30, elapsed: 0,
   basketX: W / 2, basketW: 96, basketY: H - 46,
-  items: [], spawnT: 0, frame: 0,
+  items: [], spawnT: 0, frame: 0, flash: 0, // flash: red vignette timer after a rock hit
 };
 
 const keys = {};
@@ -56,7 +56,7 @@ cv.addEventListener("click", () => { if (state.mode !== "play") start(); });
 function start() {
   if (state.mode === "play") return;
   Object.assign(state, { mode: "play", score: 0, caught: 0, missed: 0,
-    lives: 3, timeLeft: 30, elapsed: 0, items: [], spawnT: 0 });
+    lives: 3, timeLeft: 30, elapsed: 0, items: [], spawnT: 0, flash: 0 });
 }
 function restart() { start(); }
 
@@ -195,7 +195,10 @@ function loop(now) {
       const inBasket = it.y > state.basketY - 6 && it.y < state.basketY + 30 &&
         Math.abs(it.x - state.basketX) < state.basketW / 2;
       if (inBasket) {
-        if (it.kind === "rock") { state.lives--; if (state.lives <= 0) state.mode = "over"; }
+        if (it.kind === "rock") {
+          state.lives--; state.flash = 0.35; // brief red flash so the hit reads clearly
+          if (state.lives <= 0) state.mode = "over";
+        }
         else { state.score += it.kind === "gold" ? 25 : 10; state.caught++; }
         return false;
       }
@@ -220,6 +223,12 @@ function loop(now) {
   }
   drawBasket();
   drawHUD();
+  // rock-hit flash: a red vignette that fades out over ~0.35 s
+  if (state.flash > 0) {
+    state.flash = Math.max(0, state.flash - dt);
+    ctx.fillStyle = `rgba(255, 40, 40, ${(state.flash / 0.35) * 0.25})`;
+    ctx.fillRect(0, 0, W, H);
+  }
   requestAnimationFrame(loop);
 }
 if (DEMO) start();
