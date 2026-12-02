@@ -1,49 +1,66 @@
-// main.ts — entry program for the make.fun post-x bounty.
-// Reads POST.json (the X post carrying this entry's video), validates that it
-// names a real X post, and copies it to the output directory the harness
-// reads. Node 22+, standard library only, no network.
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = dirname(fileURLToPath(import.meta.url));
-const outDir = process.env.MAKEFUN_OUTPUT_DIR || join(root, "out");
+function fail(message: string): never {
+  console.error('error: ' + message);
+  process.exit(1);
+}
 
-const postPath = join(root, "POST.json");
-let post;
+const here = dirname(fileURLToPath(import.meta.url));
+const postPath = join(here, 'POST.json');
+
+let raw: string;
 try {
-  post = JSON.parse(readFileSync(postPath, "utf8"));
-} catch (err) {
-  console.error(`cannot read POST.json: ${err.message}`);
-  process.exit(1);
+  raw = readFileSync(postPath, 'utf8');
+} catch {
+  fail('could not read POST.json next to main.ts');
 }
 
-const url = typeof post?.url === "string" ? post.url.trim() : "";
-// Catch the template form explicitly: "<handle>" / "<id>" are literal
-// placeholders, not a posted address, and deserve their own message.
-if (url.includes("<handle>") || url.includes("<id>")) {
-  console.error(
-    "POST.json still holds the template address " +
-      "https://x.com/<handle>/status/<id>. Post the video first, " +
-      "then put its real address in POST.json and run me again.",
-  );
-  process.exit(1);
+let data: unknown;
+try {
+  data = JSON.parse(raw!);
+} catch {
+  fail('POST.json is not valid JSON');
 }
-// X also serves a post at /i/web/status/<id> (the share-sheet link form), so
-// accept that too. The gate refuses a non-post url, so fail fast here instead
-// of wasting a submission on a placeholder address.
-const ok =
-  /^https:\/\/(www\.|mobile\.)?(x\.com|twitter\.com)\/[A-Za-z0-9_]+\/status\/\d+/.test(url) ||
-  /^https:\/\/(www\.|mobile\.)?(x\.com|twitter\.com)\/i\/web\/status\/\d+/.test(url);
-if (!ok) {
-  console.error(
-    "POST.json does not name a real X post yet: expected " +
-      "https://x.com/<handle>/status/<id>. Post the video first, " +
-      "then put its address in POST.json and run me again.",
-  );
-  process.exit(1);
+
+const url = (data as { url?: unknown } | null)?.url;
+if (typeof url !== 'string' || url.length === 0) {
+  fail('POST.json must contain a "url" string naming the X post');
+}
+
+if (url.includes('<handle>') || url.includes('<id>') || url.includes('<')) {
+  fail('POST.json still has the placeholder template address — replace <handle> and <id> with the real X post URL before running');
+}
+
+let parsed: URL;
+try {
+  parsed = new URL(url);
+} catch {
+  fail('POST.json url is not a valid URL: ' + url);
+}
+
+const host = parsed.hostname.toLowerCase();
+const okHost = host === 'x.com' || host === 'twitter.com' ||
+  host === 'www.x.com' || host === 'www.twitter.com' ||
+  host === 'mobile.x.com' || host === 'mobile.twitter.com';
+if (!okHost) {
+  fail('POST.json url must point to x.com or twitter.com, got host: ' + parsed.hostname);
+}
+
+const parts = parsed.pathname.split('/').filter(Boolean);
+const isStatusPath =
+  (parts.length === 3 && parts[1] === 'status' && /^\d+$/.test(parts[2])) ||
+  (parts.length === 4 && parts[0] === 'i' && parts[1] === 'web' && parts[2] === 'status' && /^\d+$/.test(parts[3]));
+if (!isStatusPath) {
+  fail('POST.json url must look like https://x.com/<handle>/status/<id>, got: ' + url);
+}
+
+const outDir = process.env.MAKEFUN_OUTPUT_DIR;
+if (!outDir) {
+  fail('MAKEFUN_OUTPUT_DIR is not set');
 }
 
 mkdirSync(outDir, { recursive: true });
-writeFileSync(join(outDir, "POST.json"), JSON.stringify({ url }, null, 2) + "\n");
-console.log(`OK: ${url} -> ${join(outDir, "POST.json")}`);
+writeFileSync(join(outDir, 'POST.json'), raw!);
+console.log('OK: entry post ' + url);
